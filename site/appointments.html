@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>webMCP Appointments Demo</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --panel: #171a21;
+      --border: #262a33;
+      --text: #e7eaf0;
+      --muted: #8a93a6;
+      --accent: #6ea8ff;
+      --booked: #2ea36a;
+      --booked-text: #e8fff3;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    header {
+      padding: 24px 32px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    header h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+    }
+
+    header .sub {
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .status {
+      font-size: 13px;
+      padding: 6px 10px;
+      border-radius: 6px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+    }
+
+    .status.ok { color: #7ddc9e; border-color: #2c5c42; }
+    .status.warn { color: #ffcc7a; border-color: #6b5225; }
+
+    main {
+      padding: 24px 32px;
+    }
+
+    .week {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 12px;
+    }
+
+    .day {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      min-height: 200px;
+    }
+
+    .day h3 {
+      margin: 0 0 10px 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .day h3 .date {
+      color: var(--text);
+      display: block;
+      font-size: 15px;
+      margin-top: 2px;
+    }
+
+    .slots {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .slot {
+      font-size: 12px;
+      padding: 6px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: #1d2029;
+      color: var(--text);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      transition: background 0.25s ease, border-color 0.25s ease;
+    }
+
+    .slot.booked {
+      background: var(--booked);
+      color: var(--booked-text);
+      border-color: var(--booked);
+    }
+
+    .slot .who {
+      font-size: 11px;
+      opacity: 0.9;
+      margin-left: 6px;
+    }
+
+    footer {
+      padding: 16px 32px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    code { font-size: 12px; background: #1d2029; padding: 2px 5px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>webMCP Appointments</h1>
+      <div class="sub">A demo booking page exposing tools via <code>navigator.modelContext</code>.</div>
+    </div>
+    <div id="mcpStatus" class="status warn">webMCP: checking&hellip;</div>
+  </header>
+
+  <main>
+    <div id="week" class="week"></div>
+  </main>
+
+  <footer>
+    State lives in <code>localStorage</code> under <code>webmcp-appointments-v1</code>. Open devtools &rarr; Application &rarr; Local Storage to reset.
+  </footer>
+
+  <script>
+    // ---- state ---------------------------------------------------------
+    const STORAGE_KEY = 'webmcp-appointments-v1';
+    const OPEN_HOUR = 9;
+    const CLOSE_HOUR = 17;
+    const SLOT_MINUTES = 30;
+    const DAYS = 7;
+
+    function pad(n) { return String(n).padStart(2, '0'); }
+    function dateOnly(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+
+    function seedSlots() {
+      const slots = {};
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      for (let i = 0; i < DAYS; i++) {
+        const d = new Date(today);
+        d.setDate(today.getDate() + i);
+        const key = dateOnly(d);
+        slots[key] = [];
+        for (let h = OPEN_HOUR; h < CLOSE_HOUR; h++) {
+          for (let m = 0; m < 60; m += SLOT_MINUTES) {
+            slots[key].push(`${pad(h)}:${pad(m)}`);
+          }
+        }
+      }
+      return slots;
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) return JSON.parse(raw);
+      } catch { /* fall through */ }
+      const initial = { slots: seedSlots(), bookings: [] };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
+      return initial;
+    }
+
+    function saveState(state) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    let state = loadState();
+
+    function bookingFor(date, time) {
+      return state.bookings.find(b => b.date === date && b.time === time);
+    }
+
+    // ---- rendering -----------------------------------------------------
+    function render() {
+      const container = document.getElementById('week');
+      container.innerHTML = '';
+      const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const dates = Object.keys(state.slots).sort();
+      for (const dateStr of dates) {
+        const [y, m, d] = dateStr.split('-').map(Number);
+        const dateObj = new Date(y, m - 1, d);
+        const dayEl = document.createElement('div');
+        dayEl.className = 'day';
+        dayEl.innerHTML = `<h3>${dayNames[dateObj.getDay()]}<span class="date">${pad(m)}/${pad(d)}</span></h3>`;
+        const slotsEl = document.createElement('div');
+        slotsEl.className = 'slots';
+        for (const time of state.slots[dateStr]) {
+          const b = bookingFor(dateStr, time);
+          const slotEl = document.createElement('div');
+          slotEl.className = 'slot' + (b ? ' booked' : '');
+          slotEl.innerHTML = `<span>${time}</span>${b ? `<span class="who">${escapeHtml(b.name)}</span>` : ''}`;
+          slotsEl.appendChild(slotEl);
+        }
+        dayEl.appendChild(slotsEl);
+        container.appendChild(dayEl);
+      }
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      }[c]));
+    }
+
+    // ---- core operations (called by tools) -----------------------------
+    function parseSlot(slot) {
+      const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})$/.exec(slot);
+      if (!m) return null;
+      return { date: m[1], time: m[2] };
+    }
+
+    function opListSlots(date) {
+      if (!state.slots[date]) return [];
+      return state.slots[date].map(time => ({
+        slot: `${date} ${time}`,
+        available: !bookingFor(date, time),
+      }));
+    }
+
+    function opBookAppointment({ name, email, slot, reason }) {
+      const parsed = parseSlot(slot);
+      if (!parsed) return { ok: false, error: `Invalid slot format: ${slot}. Use 'YYYY-MM-DD HH:MM'.` };
+      if (!state.slots[parsed.date] || !state.slots[parsed.date].includes(parsed.time)) {
+        return { ok: false, error: `Slot ${slot} is not on the schedule.` };
+      }
+      if (bookingFor(parsed.date, parsed.time)) {
+        return { ok: false, error: `Slot ${slot} is already booked.` };
+      }
+      const id = `bk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      state.bookings.push({
+        id, date: parsed.date, time: parsed.time,
+        name, email, reason: reason || '',
+      });
+      saveState(state);
+      render();
+      return { ok: true, id, slot: `${parsed.date} ${parsed.time}` };
+    }
+
+    function opCancelAppointment(id) {
+      const before = state.bookings.length;
+      state.bookings = state.bookings.filter(b => b.id !== id);
+      if (state.bookings.length === before) return { ok: false, error: `No booking with id ${id}.` };
+      saveState(state);
+      render();
+      return { ok: true };
+    }
+
+    function opListMyAppointments(email) {
+      return state.bookings
+        .filter(b => b.email === email)
+        .map(({ id, date, time, reason }) => ({ id, slot: `${date} ${time}`, reason }));
+    }
+
+    // ---- webMCP registration ------------------------------------------
+    function setStatus(ok, msg) {
+      const el = document.getElementById('mcpStatus');
+      el.className = 'status ' + (ok ? 'ok' : 'warn');
+      el.textContent = msg;
+    }
+
+    function registerTools() {
+      if (!('modelContext' in navigator) || !navigator.modelContext?.registerTool) {
+        setStatus(false, 'webMCP: not available in this browser');
+        return;
+      }
+
+      navigator.modelContext.registerTool({
+        name: 'listSlots',
+        description: 'List the 30-minute appointment slots for a given date, and whether each is available.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            date: { type: 'string', description: 'Date in YYYY-MM-DD format.' },
+          },
+          required: ['date'],
+        },
+        execute: async ({ date }) => {
+          const rows = opListSlots(date);
+          if (rows.length === 0) return `No schedule for ${date}.`;
+          const available = rows.filter(r => r.available).map(r => r.slot);
+          const booked = rows.filter(r => !r.available).map(r => r.slot);
+          return [
+            `Date: ${date}`,
+            `Available (${available.length}): ${available.join(', ') || 'none'}`,
+            `Booked (${booked.length}): ${booked.join(', ') || 'none'}`,
+          ].join('\n');
+        },
+      });
+
+      navigator.modelContext.registerTool({
+        name: 'bookAppointment',
+        description: 'Book a 30-minute appointment slot. The slot must come from listSlots and be available.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            name: { type: 'string', description: 'Name of the person booking.' },
+            email: { type: 'string', description: 'Email of the person booking.' },
+            slot: { type: 'string', description: "Slot in 'YYYY-MM-DD HH:MM' format." },
+            reason: { type: 'string', description: 'Short reason for the appointment.' },
+          },
+          required: ['name', 'email', 'slot'],
+        },
+        execute: async ({ name, email, slot, reason }) => {
+          const r = opBookAppointment({ name, email, slot, reason });
+          return r.ok
+            ? `Booked ${r.slot} — confirmation id ${r.id}.`
+            : `Could not book: ${r.error}`;
+        },
+      });
+
+      navigator.modelContext.registerTool({
+        name: 'cancelAppointment',
+        description: 'Cancel a previously made booking by its confirmation id.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', description: 'Booking confirmation id returned by bookAppointment.' },
+          },
+          required: ['id'],
+        },
+        execute: async ({ id }) => {
+          const r = opCancelAppointment(id);
+          return r.ok ? `Cancelled ${id}.` : `Could not cancel: ${r.error}`;
+        },
+      });
+
+      navigator.modelContext.registerTool({
+        name: 'listMyAppointments',
+        description: 'List all appointments currently booked under a given email.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            email: { type: 'string', description: 'Email used when booking.' },
+          },
+          required: ['email'],
+        },
+        execute: async ({ email }) => {
+          const rows = opListMyAppointments(email);
+          if (rows.length === 0) return `No appointments for ${email}.`;
+          return rows.map(r => `${r.id} — ${r.slot}${r.reason ? ` (${r.reason})` : ''}`).join('\n');
+        },
+      });
+
+      setStatus(true, 'webMCP: 4 tools registered');
+    }
+
+    render();
+    registerTools();
+  </script>
+</body>
+</html>

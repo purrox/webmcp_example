@@ -1,0 +1,13 @@
+[project]
+name = "webmcp-appointment-agent"
+version = "0.1.0"
+description = "CrewAI agent that books appointments through a webMCP-enabled page via Chrome MCP."
+requires-python = ">=3.10"
+dependencies = [
+    "crewai>=0.80.0",
+    "crewai-tools[mcp]>=0.25.0",
+    "python-dotenv>=1.0.0",
+]
+
+[tool.uv]
+package = false
